@@ -6,7 +6,7 @@ import { useNavigate } from 'react-router-dom';
 function Navbar() {
   const [isOpen, setIsOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
-  const { handleCallClick, CallConfirmationModal } = useCallConfirmation('+918667861286');
+  const { handleCallClick, CallConfirmationModal } = useCallConfirmation('+919943496744');
   const navigate = useNavigate();
 
   useEffect(() => {
