@@ -79,7 +79,8 @@ export default function Subscriptions() {
     const matchesQuery =
       (s.donor_name || "").toLowerCase().includes(q) ||
       (s.email || "").toLowerCase().includes(q) ||
-      (s.plan_name || "").toLowerCase().includes(q);
+      (s.plan_name || "").toLowerCase().includes(q) ||
+      (s.phone || "").toLowerCase().includes(q);
 
     const value = String(s.status || "").toLowerCase();
     const matchesStatus =
@@ -110,7 +111,7 @@ export default function Subscriptions() {
         </div>
         <div className="px-6 py-4 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center gap-3">
           <input
-            placeholder="Search donor or plan..."
+            placeholder="Search donor, plan or phone..."
             className="border border-slate-200 rounded-xl px-3 py-2.5 text-sm w-full lg:w-64 bg-slate-50/60 focus:ring-2 focus:ring-orange-200 focus:border-orange-400"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -163,7 +164,21 @@ export default function Subscriptions() {
                 <p className="text-sm text-slate-500">
                   {s.email || "No email"} • {s.plan_name || "Plan"}
                 </p>
-                <p className="text-sm text-slate-500">Rs {s.amount || "-"}</p>
+                <p className="text-sm text-slate-500 flex flex-wrap items-center gap-2">
+                  Mobile: {s.phone || "-"}
+                  {s.phone && (
+                    <a
+                      href={`tel:${(s.phone || "").replace(/\s/g, "")}`}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-teal-600 hover:text-teal-700 bg-teal-50 hover:bg-teal-100 px-2 py-1 rounded transition-colors"
+                    >
+                      Call now
+                    </a>
+                  )}
+                  •{" "}
+                  <span className="font-semibold text-teal-700 bg-teal-50 px-2 py-0.5 rounded">
+                    Rs {s.amount || "-"}
+                  </span>
+                </p>
                 <p className="text-xs text-slate-400 mt-1">
                   Sub ID: {s.razorpay_subscription_id || "-"} • Payment ID: {s.razorpay_payment_id || "-"}
                 </p>

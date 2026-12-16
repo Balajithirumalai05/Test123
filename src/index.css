@@ -60,3 +60,12 @@ html, body {
 .delay-500 {
   animation-delay: 500ms;
 }
+
+/* ── Custom scrollbar ── */
+.custom-scrollbar::-webkit-scrollbar { width: 4px; }
+.custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+.custom-scrollbar::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 99px; }
+.custom-scrollbar::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+/* ── Marquee: pause on hover ── */
+.marquee-track:hover { animation-play-state: paused !important; }

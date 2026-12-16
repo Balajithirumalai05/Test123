@@ -9,7 +9,11 @@ import {
 } from "react-icons/fa";
 import { API_BASE } from "../utils/api";
 
+// null = show choice; 'monthly' = plans only; 'one_time' = QR, bank, hero only
+const DONATE_MODES = { CHOICE: null, MONTHLY: "monthly", ONE_TIME: "one_time" };
+
 export default function Donate() {
+  const [donateMode, setDonateMode] = useState(DONATE_MODES.CHOICE);
   const [plans, setPlans] = useState([]);
   const [loadingPlans, setLoadingPlans] = useState(true);
   const [subscriptionStatus, setSubscriptionStatus] = useState("");
@@ -32,9 +36,21 @@ export default function Donate() {
     upiPayee
   )}&cu=INR`;
 
+  // Razorpay UPI expects 10-digit Indian contact; normalize so collect request reaches the right phone
+  const toRazorpayContact = (mobile) => {
+    const digits = (mobile || "").replace(/\D/g, "");
+    if (digits.length >= 10) return digits.slice(-10);
+    return digits || mobile || "";
+  };
+
   const [isOneTimeOpen, setIsOneTimeOpen] = useState(false);
   const [isSubscribeOpen, setIsSubscribeOpen] = useState(false);
   const [selectedPlan, setSelectedPlan] = useState(null);
+  const [pendingDonationId, setPendingDonationId] = useState(null);
+  const [checkingStatus, setCheckingStatus] = useState(false);
+  const [pendingSubscriptionId, setPendingSubscriptionId] = useState(null);
+  const [checkingSubStatus, setCheckingSubStatus] = useState(false);
+  const [subscriptionLoading, setSubscriptionLoading] = useState(false);
 
   const [subName, setSubName] = useState("");
   const [subEmail, setSubEmail] = useState("");
@@ -55,6 +71,13 @@ export default function Donate() {
   const totalPages = Math.max(1, Math.ceil(plans.length / pageSize));
   const startIndex = (currentPage - 1) * pageSize;
   const pagedPlans = plans.slice(startIndex, startIndex + pageSize);
+  
+  // Find the plan with the highest subscription count
+  const mostPopularPlanId = plans.length > 0 
+    ? plans.reduce((max, plan) => 
+        (plan.subscriptions_count || 0) > (max.subscriptions_count || 0) ? plan : max
+      ).id
+    : null;
 
   useEffect(() => {
     if (plansSectionRef.current) {
@@ -173,54 +196,133 @@ export default function Donate() {
   /* ================= SUBSCRIBE ================= */
   const subscribePlan = async (planId) => {
     setSubscriptionStatus("");
-    if (!subName || !subMobile) {
-      return setSubscriptionStatus("Please enter name and mobile number.");
+    const name = (subName || "").trim();
+    const mobile = (subMobile || "").trim();
+    if (!name) {
+      return setSubscriptionStatus("Please enter your name.");
+    }
+    if (!mobile) {
+      return setSubscriptionStatus("Please enter your mobile number.");
     }
 
-    const fullMobile = `${subCountryCode}${subMobile}`.replace(/\s+/g, "");
+    setSubscriptionLoading(true);
+    const fullMobile = `${subCountryCode}${mobile}`.replace(/\s+/g, "");
 
-    const res = await fetch(`${API_BASE}/donation/subscribe`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        plan_id: planId,
-        donor_name: subName,
-        mobile_number: fullMobile,
-        email: subEmail,
-      }),
-    });
+    try {
+      const res = await fetch(`${API_BASE}/donation/subscribe`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          plan_id: planId,
+          donor_name: name,
+          mobile_number: fullMobile,
+          email: (subEmail || "").trim() || undefined,
+        }),
+      });
 
-    const data = await res.json();
-    if (!res.ok) return setSubscriptionStatus(data.message || "Error");
+      const data = await res.json();
+      if (!res.ok) {
+        const rawError = data.error || data.message || "Error";
+        const isPlanIdError =
+          typeof rawError === "string" &&
+          (rawError.includes("id provided does not exist") || rawError.includes("does not exist"));
+        const msg = isPlanIdError
+          ? "This plan isn’t linked to Razorpay. Please ask the admin to open Admin → Plans, find this plan, and click “Create in Razorpay” or “Re-link Razorpay”."
+          : data.error
+            ? `${data.message || "Subscription failed"}: ${rawError}`
+            : rawError;
+        return setSubscriptionStatus(msg);
+      }
 
-    const options = {
-      key: data.razorpay_key,
-      subscription_id: data.subscription_id,
-      name: "Monthly Donation",
-      description: "Auto debit monthly support",
-      handler: async (response) => {
-        await fetch(`${API_BASE}/donation/verify-subscription`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            subscription_id: data.db_subscription_id,
-            razorpay_subscription_id: response.razorpay_subscription_id,
-            razorpay_payment_id: response.razorpay_payment_id,
-            razorpay_signature: response.razorpay_signature,
-          }),
-        });
+      const razorpaySubId = data.subscription_id;
+      setPendingSubscriptionId(razorpaySubId);
+
+      const options = {
+        key: data.razorpay_key,
+        subscription_id: razorpaySubId,
+        name: "Monthly Donation",
+        description: "Auto debit monthly support",
+        handler: async (response) => {
+          const verifyRes = await fetch(`${API_BASE}/donation/verify-subscription`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              razorpay_subscription_id: response.razorpay_subscription_id,
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_signature: response.razorpay_signature,
+              plan_id: planId,
+              donor_name: name,
+              mobile_number: fullMobile,
+              email: (subEmail || "").trim() || undefined,
+            }),
+          });
+          if (!verifyRes.ok) {
+            const err = await verifyRes.json().catch(() => ({}));
+            setSubscriptionStatus(err.message || "Verification failed. If you paid, click 'Check payment status' below.");
+            return;
+          }
+          setPendingSubscriptionId(null);
+          setSubscriptionStatus("Subscription successful.");
+          setGreetingName(name);
+          setIsSubscribeOpen(false);
+          setSelectedPlan(null);
+          setShowConfetti(true);
+          setTimeout(() => setShowConfetti(false), 3200);
+        },
+        prefill: {
+          name,
+          email: (subEmail || "").trim() || undefined,
+          contact: toRazorpayContact(fullMobile),
+        },
+        theme: { color: "#f97316" },
+        modal: {
+          ondismiss: () => {},
+        },
+      };
+
+      new window.Razorpay(options).open();
+    } catch (e) {
+      setSubscriptionStatus("Something went wrong. Please try again.");
+    } finally {
+      setSubscriptionLoading(false);
+    }
+  };
+
+  const canSubscribe = (subName || "").trim().length > 0 && (subMobile || "").trim().length > 0;
+
+  const checkSubscriptionPaymentStatus = async () => {
+    if (!pendingSubscriptionId) return;
+    setCheckingSubStatus(true);
+    setSubscriptionStatus("");
+    try {
+      const res = await fetch(`${API_BASE}/donation/check-subscription-payment-status`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          razorpay_subscription_id: pendingSubscriptionId,
+          plan_id: selectedPlan?.id,
+          donor_name: (subName || "").trim(),
+          mobile_number: `${subCountryCode}${(subMobile || "").trim()}`.replace(/\s+/g, ""),
+          email: (subEmail || "").trim() || undefined,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (data.success) {
+        setPendingSubscriptionId(null);
         setSubscriptionStatus("Subscription successful.");
         setGreetingName(subName);
         setIsSubscribeOpen(false);
         setSelectedPlan(null);
         setShowConfetti(true);
         setTimeout(() => setShowConfetti(false), 3200);
-      },
-      prefill: { name: subName, email: subEmail, contact: fullMobile },
-      theme: { color: "#f97316" },
-    };
-
-    new window.Razorpay(options).open();
+      } else {
+        setSubscriptionStatus(data.message || "Payment not yet active. Try again in a moment.");
+      }
+    } catch {
+      setSubscriptionStatus("Could not check status. Try again.");
+    } finally {
+      setCheckingSubStatus(false);
+    }
   };
 
   /* ================= ONE TIME ================= */
@@ -230,10 +332,11 @@ export default function Donate() {
     if (!name || !mobileNumber) {
       return setDonationStatus("Please enter name and mobile number.");
     }
-    if (!amount || Number(amount) < 10) {
-      return setDonationStatus("Minimum donation is Rs 10.");
+    if (!amount || Number(amount) < 1) {
+      return setDonationStatus("Minimum donation is Rs 1.");
     }
 
+    const razorpayContact = toRazorpayContact(mobileNumber);
     const res = await fetch(`${API_BASE}/donation/create-order`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -241,12 +344,15 @@ export default function Donate() {
         amount,
         donor_name: name,
         mobile_number: mobileNumber,
+        email: email || undefined,
         message,
       }),
     });
 
     const data = await res.json();
     if (!res.ok) return setDonationStatus(data.message || "Error");
+
+    setPendingDonationId(data.donation_id);
 
     const options = {
       key: data.key,
@@ -256,7 +362,7 @@ export default function Donate() {
       name: "One Time Donation",
       description: "Support our mission",
       handler: async (response) => {
-        await fetch(`${API_BASE}/donation/verify`, {
+        const verifyRes = await fetch(`${API_BASE}/donation/verify`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -266,17 +372,60 @@ export default function Donate() {
             razorpay_signature: response.razorpay_signature,
           }),
         });
+        if (!verifyRes.ok) {
+          const err = await verifyRes.json().catch(() => ({}));
+          setDonationStatus(err.message || "Verification failed. If you paid, click 'Check payment status' below.");
+          return;
+        }
+        setPendingDonationId(null);
         setDonationStatus("Donation successful.");
         setGreetingName(name);
         setIsOneTimeOpen(false);
         setShowConfetti(true);
         setTimeout(() => setShowConfetti(false), 3200);
       },
-      prefill: { name, email, contact: mobileNumber },
+      prefill: {
+        name,
+        email: email || undefined,
+        contact: razorpayContact,
+      },
       theme: { color: "#2563eb" },
+      modal: {
+        ondismiss: () => {
+          // User closed Razorpay (e.g. paid on phone but didn't return to tab). Keep modal open so they can "Check status".
+        },
+      },
     };
 
     new window.Razorpay(options).open();
+  };
+
+  const checkPaymentStatus = async () => {
+    if (!pendingDonationId) return;
+    setCheckingStatus(true);
+    setDonationStatus("");
+    try {
+      const res = await fetch(`${API_BASE}/donation/check-payment-status`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ donation_id: pendingDonationId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (data.success) {
+        setPendingDonationId(null);
+        setDonationStatus("Donation successful.");
+        setGreetingName(name);
+        setIsOneTimeOpen(false);
+        setShowConfetti(true);
+        setTimeout(() => setShowConfetti(false), 3200);
+      } else {
+        setDonationStatus(data.message || "Payment not found. Try again in a moment.");
+      }
+    } catch {
+      setDonationStatus("Could not check status. Try again.");
+    } finally {
+      setCheckingStatus(false);
+    }
   };
 
   return (
@@ -314,7 +463,7 @@ export default function Donate() {
       )}
       <div className="max-w-7xl mx-auto">
 
-        {/* HEADER — UNCHANGED */}
+        {/* HEADER */}
         <div className="mb-16 text-center">
           <div className="flex justify-center mb-4">
             <div className="w-24 h-1 bg-orange-500 rounded-full" />
@@ -331,8 +480,66 @@ export default function Donate() {
           </p>
         </div>
 
-        {/* ===== MONTHLY PLANS (NEW SECTION) ===== */}
-        {!loadingPlans && plans.length > 0 && (
+        {/* ===== CHOICE: Monthly Subscription OR One-time donation ===== */}
+        {donateMode === DONATE_MODES.CHOICE && (
+          <div className="mb-20">
+            <p className="text-center text-gray-600 text-lg mb-8">
+              How would you like to support?
+            </p>
+            <div className="grid md:grid-cols-2 gap-8 max-w-3xl mx-auto">
+              <motion.button
+                type="button"
+                onClick={() => setDonateMode(DONATE_MODES.MONTHLY)}
+                whileHover={{ y: -6 }}
+                whileTap={{ scale: 0.98 }}
+                className="bg-white rounded-2xl shadow-lg border-2 border-orange-200 p-8 md:p-10 text-center hover:border-orange-500 transition-colors"
+              >
+                <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-orange-100 flex items-center justify-center text-orange-600 text-2xl font-bold">
+                  ₹
+                </div>
+                <h3 className="text-xl font-bold text-gray-900">Monthly Subscription</h3>
+                <p className="text-gray-600 mt-2 text-sm">
+                  Choose a plan and give every month. Cancel anytime.
+                </p>
+                <span className="inline-block mt-4 text-orange-600 font-semibold">
+                  Subscribe →
+                </span>
+              </motion.button>
+              <motion.button
+                type="button"
+                onClick={() => setDonateMode(DONATE_MODES.ONE_TIME)}
+                whileHover={{ y: -6 }}
+                whileTap={{ scale: 0.98 }}
+                className="bg-white rounded-2xl shadow-lg border-2 border-blue-200 p-8 md:p-10 text-center hover:border-blue-500 transition-colors"
+              >
+                <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-blue-100 flex items-center justify-center text-blue-600 text-2xl">
+                  <FaHandHoldingHeart />
+                </div>
+                <h3 className="text-xl font-bold text-gray-900">One-time Donation</h3>
+                <p className="text-gray-600 mt-2 text-sm">
+                  Give once via UPI, card, or bank transfer.
+                </p>
+                <span className="inline-block mt-4 text-blue-600 font-semibold">
+                  Donate once →
+                </span>
+              </motion.button>
+            </div>
+          </div>
+        )}
+
+        {/* ===== MONTHLY PLANS — only when mode is monthly ===== */}
+        {donateMode === DONATE_MODES.MONTHLY && (
+          <div className="mb-8">
+            <button
+              type="button"
+              onClick={() => setDonateMode(DONATE_MODES.CHOICE)}
+              className="text-sm text-gray-500 hover:text-orange-600 mb-4"
+            >
+              ← Change to one-time donation
+            </button>
+          </div>
+        )}
+        {donateMode === DONATE_MODES.MONTHLY && !loadingPlans && plans.length > 0 && (
   <div className="mb-24" ref={plansSectionRef}>
     <div className="text-center mb-10">
       <h2 className="text-3xl md:text-4xl font-extrabold text-gray-900">
@@ -344,16 +551,20 @@ export default function Donate() {
     </div>
 
     <div className="grid md:grid-cols-3 gap-8">
-      {pagedPlans.map((plan, index) => (
+      {pagedPlans.map((plan, index) => {
+        const isMostPopular = plan.id === mostPopularPlanId;
+        const subscriptionCount = plan.subscriptions_count || 0;
+        
+        return (
         <motion.div
           key={plan.id}
           whileHover={{ y: -8 }}
           transition={{ type: "spring", stiffness: 120 }}
           className={`relative bg-white rounded-3xl shadow-lg border p-8 text-center overflow-hidden
-            ${index === 1 ? "border-orange-500 shadow-orange-100" : "border-gray-200"}`}
+            ${isMostPopular ? "border-orange-500 shadow-orange-100" : "border-gray-200"}`}
         >
           {/* Popular Badge */}
-          {index === 1 && (
+          {isMostPopular && (
             <div className="absolute top-4 right-4 bg-orange-600 text-white text-xs px-3 py-1 rounded-full shadow">
               Most Popular
             </div>
@@ -372,6 +583,30 @@ export default function Donate() {
             </span>
             <span className="text-gray-500 text-sm ml-1">/ month</span>
           </p>
+
+          {/* Subscription Count - More Prominent */}
+          <div className={`mt-4 rounded-lg py-2.5 px-3 border min-h-[2.5rem] flex items-center justify-center ${
+            subscriptionCount > 0 
+              ? isMostPopular 
+                ? 'bg-orange-50 border-orange-200' 
+                : 'bg-gray-50 border-gray-200'
+              : 'bg-gray-50 border-gray-200'
+          }`}>
+            {subscriptionCount > 0 ? (
+              <p className={`text-sm font-medium ${isMostPopular ? 'text-orange-700' : 'text-gray-700'}`}>
+                <span className={`text-lg font-bold ${isMostPopular ? 'text-orange-600' : 'text-orange-500'}`}>
+                  {subscriptionCount}
+                </span>{" "}
+                <span className="text-sm">
+                  {subscriptionCount === 1 ? "person" : "people"} already subscribed
+                </span>
+              </p>
+            ) : (
+              <p className="text-sm text-gray-500 italic text-center">
+                Be the first to subscribe
+              </p>
+            )}
+          </div>
 
           <p className="text-sm text-gray-500 mt-4 min-h-[48px] leading-relaxed">
             {plan.description || "Monthly contribution supporting our social initiatives."}
@@ -396,7 +631,8 @@ export default function Donate() {
           {/* Soft Background Accent */}
           <div className="absolute -bottom-10 -right-10 w-32 h-32 bg-orange-100 rounded-full blur-2xl opacity-40" />
         </motion.div>
-      ))}
+        );
+      })}
     </div>
 
     {plans.length > pageSize && (
@@ -439,9 +675,19 @@ export default function Donate() {
   </div>
 )}
 
-
-        {/* ===== OLD DONATION UI (UNCHANGED) ===== */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-10 lg:gap-14 mb-20">
+        {/* ===== ONE-TIME DONATION: QR + Bank + Hero (only when one-time chosen) ===== */}
+        {donateMode === DONATE_MODES.ONE_TIME && (
+          <>
+            <div className="mb-8">
+              <button
+                type="button"
+                onClick={() => setDonateMode(DONATE_MODES.CHOICE)}
+                className="text-sm text-gray-500 hover:text-blue-600 mb-4"
+              >
+                ← Change to monthly subscription
+              </button>
+            </div>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-10 lg:gap-14 mb-20">
 
           {/* QR CARD */}
           <motion.div whileHover={{ y: -6 }} transition={{ type: "spring", stiffness: 120 }}
@@ -551,8 +797,8 @@ export default function Donate() {
             </div>
           </div>
         </motion.div>
-
-        {/* 80G, Transparency, CTA sections — UNTOUCHED (keep your original code here) */}
+          </>
+        )}
 
       </div>
 
@@ -602,6 +848,21 @@ export default function Donate() {
                 />
               </div>
               {donationStatus && <p className="text-sm mt-3 text-blue-700">{donationStatus}</p>}
+              {pendingDonationId && (
+                <div className="mt-3 p-3 rounded-xl bg-amber-50 border border-amber-200">
+                  <p className="text-xs text-amber-800 font-medium">
+                    Paid via QR or UPI but page didn’t update?
+                  </p>
+                  <button
+                    type="button"
+                    onClick={checkPaymentStatus}
+                    disabled={checkingStatus}
+                    className="mt-2 px-3 py-1.5 rounded-lg bg-amber-600 text-white text-sm font-medium hover:bg-amber-700 disabled:opacity-60"
+                  >
+                    {checkingStatus ? "Checking…" : "Check payment status"}
+                  </button>
+                </div>
+              )}
               <p className="text-xs text-slate-400 mt-4">
                 Payments are processed securely via Razorpay.
               </p>
@@ -611,6 +872,7 @@ export default function Donate() {
                 onClick={() => {
                   setIsOneTimeOpen(false);
                   setDonationStatus("");
+                  setPendingDonationId(null);
                 }}
                 className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50"
               >
@@ -664,8 +926,26 @@ export default function Donate() {
                 />
               </div>
               {subscriptionStatus && <p className="text-sm mt-3 text-orange-700">{subscriptionStatus}</p>}
+              {pendingSubscriptionId && (
+                <div className="mt-3 p-3 rounded-xl bg-amber-50 border border-amber-200">
+                  <p className="text-xs text-amber-800 font-medium">
+                    Paid via QR or UPI but page didn’t update?
+                  </p>
+                  <button
+                    type="button"
+                    onClick={checkSubscriptionPaymentStatus}
+                    disabled={checkingSubStatus}
+                    className="mt-2 px-3 py-1.5 rounded-lg bg-amber-600 text-white text-sm font-medium hover:bg-amber-700 disabled:opacity-60"
+                  >
+                    {checkingSubStatus ? "Checking…" : "Check payment status"}
+                  </button>
+                </div>
+              )}
               <p className="text-xs text-slate-400 mt-4">
                 Cancel anytime from your bank or UPI app.
+              </p>
+              <p className="text-xs text-amber-700 mt-2 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                If UPI autopay is declined by your bank, try paying with <strong>Card</strong> or use a different UPI app (e.g. GPay, PhonePe, BHIM).
               </p>
             </div>
             <div className="px-6 pb-6 flex items-center justify-between gap-3">
@@ -673,6 +953,7 @@ export default function Donate() {
                 onClick={() => {
                   setIsSubscribeOpen(false);
                   setSubscriptionStatus("");
+                  setPendingSubscriptionId(null);
                 }}
                 className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50"
               >
@@ -680,14 +961,19 @@ export default function Donate() {
               </button>
               <button
                 onClick={() => subscribePlan(selectedPlan.id)}
-                className="px-5 py-2.5 rounded-xl bg-orange-600 text-white font-semibold shadow-lg shadow-orange-200 hover:bg-orange-700"
+                disabled={!canSubscribe || subscriptionLoading}
+                className="px-5 py-2.5 rounded-xl bg-orange-600 text-white font-semibold shadow-lg shadow-orange-200 hover:bg-orange-700 disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                Subscribe Now
+                {subscriptionLoading ? "Subscribing…" : "Subscribe Now"}
               </button>
             </div>
           </div>
         </div>
       )}
+
+      {/* 80G, Transparency, CTA — shown when monthly or one-time is selected */}
+      {donateMode !== DONATE_MODES.CHOICE && (
+        <div className="max-w-7xl mx-auto px-0">
       <motion.div whileHover={{ y: -4 }} transition={{ type: "spring", stiffness: 120 }}
     className="bg-white rounded-2xl shadow-lg border border-gray-200 p-8 md:p-12 mb-20 relative">
     <div className="absolute left-0 top-0 h-full w-2 bg-orange-500 rounded-l-2xl" />
@@ -749,7 +1035,8 @@ export default function Donate() {
       </span>
     </div>
   </div>
+        </div>
+      )}
     </div>
-    
   );
 }

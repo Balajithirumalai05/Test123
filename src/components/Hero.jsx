@@ -2,9 +2,11 @@ import React, { useEffect, useState, useRef } from "react";
 import { motion } from "framer-motion";
 import { useNavigate } from "react-router-dom";
 import bg from "/assets/images/heroicbanner.png";
+import AadharikaSupportModal from "./AadharikaSupportModal";
 
 function HeroSection() {
   const [isMobile, setIsMobile] = useState(false);
+  const [showSupportModal, setShowSupportModal] = useState(false);
   const navigate = useNavigate();
   const ref = useRef(null);
   const services = [
@@ -58,22 +60,18 @@ function HeroSection() {
   ref={ref}
   className="relative w-full h-screen bg-no-repeat flex items-center"
 >
-  {/* ===== MOBILE BG ===== */}
   <div
     className="absolute inset-0 bg-cover bg-center md:hidden"
     style={{ backgroundImage: `url(/assets/images/heroicbannermobile.png)` }}
   ></div>
 
-  {/* ===== DESKTOP BG ===== */}
   <div
     className="absolute inset-0 hidden md:block bg-cover bg-center"
     style={{ backgroundImage: `url(${bg})` }}
   ></div>
 
-  {/* Dark Overlay */}
   <div className="absolute inset-0 bg-black bg-opacity-60"></div>
 
-  {/* CONTENT — UNTOUCHED */}
   <motion.div
     className="
       relative z-10 w-full px-6 md:px-0 flex flex-col items-center
@@ -102,57 +100,59 @@ function HeroSection() {
     />
 
     <div
-  className={`
-    mt-4 flex gap-4 items-center
-    flex-col lg:flex-row
-    translate-x-[15px]
-    md:translate-x-[-210px] md:-translate-y-4
-    lg:-translate-x-40 lg:-translate-y-10
-    transition-transform mt-[-20px] lg:-mr-10
-  `}
->
-  {/* Join Button */}
-  <motion.button
-    className="px-6 py-2 border border-white text-white rounded-lg 
-    hover:bg-white hover:text-black transition text-sm md:text-base translate-x-[-10px]"
-    onClick={() => navigate("/contact")}
-  >
-    Join as a Member
-  </motion.button>
+      className="
+        mt-6 flex flex-col md:flex-row items-center gap-3 w-full max-w-[280px] md:w-auto md:max-w-none
+        translate-x-0
+        md:translate-x-[-150px] md:-translate-y-4
+        lg:-translate-x-24 lg:-translate-y-10
+        transition-transform mt-[-20px] lg:-mr-10
+      "
+    >
+      <motion.button
+        className="w-full md:w-auto px-6 h-12 border border-white/80 text-white rounded-xl font-bold bg-white/5 backdrop-blur-sm hover:bg-white hover:text-black transition-all flex items-center justify-center shadow-md hover:shadow-lg"
+        onClick={() => navigate("/contact")}
+        whileHover={{ scale: 1.03 }}
+        whileTap={{ scale: 0.97 }}
+      >
+        Join as a Member
+      </motion.button>
 
-  {/* WhatsApp Button */}
-  <motion.button
-    className="px-6 py-2 bg-green-500 text-white rounded-lg flex items-center gap-2
-    hover:bg-green-600 transition text-sm md:text-base ml-2 translate-x-[-10px]"
-    onClick={handleWhatsAppClick}
-  >
-    <img
-      src="https://upload.wikimedia.org/wikipedia/commons/6/6b/WhatsApp.svg"
-      alt="WhatsApp"
-      className="w-6 h-6"
-    />
-    WhatsApp
-  </motion.button>
+      <motion.button
+        className="w-full md:w-auto px-6 h-12 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl font-bold transition-all flex items-center justify-center gap-2 shadow-md hover:shadow-lg shadow-emerald-950/20"
+        onClick={handleWhatsAppClick}
+        whileHover={{ scale: 1.03 }}
+        whileTap={{ scale: 0.97 }}
+      >
+        <img
+          src="https://upload.wikimedia.org/wikipedia/commons/6/6b/WhatsApp.svg"
+          alt="WhatsApp"
+          className="w-5 h-5"
+        />
+        WhatsApp
+      </motion.button>
 
-  {/* Donate Button — UNCHANGED */}
-  <motion.button
-              onClick={() => navigate('/donate')}
-              className="px-6 py-2 rounded-full font-medium
-                         bg-red-200 border border-red-300 text-red-600
-                         hover:bg-red-50 transition-all"
-              whileHover={{ scale: 1.05 }}
-              whileTap={{ scale: 0.95 }}
-            >
-              Donate
-            </motion.button>
+      <motion.button
+        onClick={() => navigate("/donate")}
+        className="w-full md:w-auto px-8 h-12 bg-red-600 hover:bg-red-500 text-white rounded-xl font-bold transition-all flex items-center justify-center shadow-md hover:shadow-lg shadow-red-950/20"
+        whileHover={{ scale: 1.03 }}
+        whileTap={{ scale: 0.97 }}
+      >
+        Donate
+      </motion.button>
 
-</div>
+      <motion.button
+        onClick={() => setShowSupportModal(true)}
+        className="w-full md:w-auto px-6 h-12 bg-amber-600 hover:bg-amber-500 text-white rounded-xl font-bold transition-all flex items-center justify-center shadow-md hover:shadow-lg shadow-amber-950/20"
+        whileHover={{ scale: 1.03 }}
+        whileTap={{ scale: 0.97 }}
+      >
+        ஆதரிக்க
+      </motion.button>
+    </div>
 
   </motion.div>
 </section>
 
-
-      {/* SERVICES SECTION — now COMPLETELY OUTSIDE the Hero Section */}
       <div className="py-16 px-4 md:px-8 lg:px-16 bg-gray-900" id="services">
         <div className="max-w-7xl mx-auto">
           <motion.div
@@ -201,6 +201,12 @@ function HeroSection() {
           </div>
         </div>
       </div>
+
+      {/* Aadharika Support Modal */}
+      <AadharikaSupportModal
+        isOpen={showSupportModal}
+        onClose={() => setShowSupportModal(false)}
+      />
     </>
   );
 }

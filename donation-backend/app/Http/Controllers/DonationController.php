@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Http;
 use Razorpay\Api\Api;
 use App\Models\Donation;
 
@@ -33,7 +34,7 @@ class DonationController extends Controller
 
             $donation = Donation::create([
                 'donor_name' => $data['donor_name'],
-                'email' => $data['email'],
+                'email' => $data['email'] ?? null,
                 'phone' => $data['mobile_number'],
                 'amount' => (int) $data['amount'],
                 'message' => $data['message'] ?? null,
@@ -89,6 +90,63 @@ class DonationController extends Controller
                 'message' => $e->getMessage(),
             ]);
             return response()->json(['message' => 'Verification failed'], 500);
+        }
+    }
+
+    /**
+     * Check payment status for an order (e.g. after QR/UPI pay when handler didn't run).
+     * Fetches payments from Razorpay for the donation's order; if any payment is captured, updates donation.
+     */
+    public function checkPaymentStatus(Request $request)
+    {
+        $data = $request->validate([
+            'donation_id' => 'required|exists:donations,id',
+        ]);
+
+        $donation = Donation::findOrFail($data['donation_id']);
+
+        if ($donation->status === 'success') {
+            return response()->json(['success' => true, 'message' => 'Already verified']);
+        }
+
+        $orderId = $donation->razorpay_order_id;
+        if (!$orderId) {
+            return response()->json(['success' => false, 'message' => 'No order linked'], 400);
+        }
+
+        try {
+            $key = config('services.razorpay.key');
+            $secret = config('services.razorpay.secret');
+            $response = Http::withBasicAuth($key, $secret)
+                ->get("https://api.razorpay.com/v1/orders/{$orderId}/payments");
+
+            if (!$response->successful()) {
+                return response()->json(['success' => false, 'message' => 'Could not fetch payments'], 500);
+            }
+
+            $body = $response->json();
+            $items = $body['items'] ?? [];
+            if (empty($items)) {
+                return response()->json(['success' => false, 'message' => 'No payments found']);
+            }
+
+            foreach ($items as $payment) {
+                if (isset($payment['status']) && $payment['status'] === 'captured') {
+                    $donation->update([
+                        'razorpay_payment_id' => $payment['id'],
+                        'status' => 'success',
+                    ]);
+                    return response()->json(['success' => true, 'message' => 'Payment verified']);
+                }
+            }
+
+            return response()->json(['success' => false, 'message' => 'Payment not yet captured']);
+        } catch (\Throwable $e) {
+            \Log::error('Check payment status failed', [
+                'donation_id' => $donation->id,
+                'message' => $e->getMessage(),
+            ]);
+            return response()->json(['success' => false, 'message' => 'Could not check status'], 500);
         }
     }
 }

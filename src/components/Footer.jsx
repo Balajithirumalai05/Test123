@@ -17,7 +17,7 @@ export default function Footer() {
   const socialLinks = [
     { 
       icon: FaYoutube, 
-      url: "https://www.youtube.com/@tamilandhadhingo" 
+      url: "https://youtube.com/channel/UC002u4FrT9edoUmnSZyNNLQ?si=eRqZh8yPdF9_BaQo" 
     },
     { 
       icon: FaInstagram, 

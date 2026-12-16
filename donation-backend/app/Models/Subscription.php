@@ -12,6 +12,7 @@ class Subscription extends Model
         'email',
         'phone',
         'razorpay_subscription_id',
+        'razorpay_payment_id',
         'status'
     ];
 

@@ -11,6 +11,8 @@ export default function Plans() {
   const [editing, setEditing] = useState(null);
   const [editForm, setEditForm] = useState({ name: "", amount: "", description: "" });
   const [confirm, setConfirm] = useState(null);
+  const [linkingPlanId, setLinkingPlanId] = useState(null);
+  const [linkError, setLinkError] = useState("");
 
   const normalizeList = (payload) => {
     if (Array.isArray(payload)) return payload;
@@ -77,6 +79,24 @@ export default function Plans() {
     });
     setEditing(null);
     fetchPlans();
+  };
+
+  const createInRazorpay = async (planId) => {
+    setLinkError("");
+    setLinkingPlanId(planId);
+    try {
+      const res = await fetch(`${API_BASE}/admin/plans/${planId}/create-in-razorpay`, {
+        method: "POST",
+        headers: { ...authHeaders(), Accept: "application/json" },
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || data.message || "Failed");
+      fetchPlans();
+    } catch (e) {
+      setLinkError(e.message || "Could not create plan in Razorpay.");
+    } finally {
+      setLinkingPlanId(null);
+    }
   };
 
   const deletePlan = (id) => {
@@ -147,6 +167,11 @@ export default function Plans() {
           <p className="font-semibold text-slate-900">All Plans</p>
           <span className="text-sm text-slate-500">{filteredPlans.length} total</span>
         </div>
+        {linkError && (
+          <div className="px-6 py-2 bg-red-50 text-red-700 text-sm border-b border-red-100">
+            {linkError}
+          </div>
+        )}
         <div className="px-6 py-4 border-b border-slate-100 flex flex-col md:flex-row md:items-center gap-3">
           <input
             placeholder="Search plan..."
@@ -183,8 +208,20 @@ export default function Plans() {
                 <p className="text-sm text-slate-500">
                   Rs {p.amount} • {p.description || "No description"}
                 </p>
+                <p className="text-xs text-slate-400 mt-1">
+                  Razorpay: {p.razorpay_plan_id ? p.razorpay_plan_id : "Not linked"}
+                </p>
               </div>
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => createInRazorpay(p.id)}
+                  disabled={linkingPlanId === p.id}
+                  className="px-3 py-2 rounded-xl text-sm bg-orange-600 text-white shadow hover:bg-orange-700 disabled:opacity-60"
+                  title={p.razorpay_plan_id ? "Re-create in Razorpay and update link (fixes invalid ID)" : "Create this plan in Razorpay and link it"}
+                >
+                  {linkingPlanId === p.id ? "Linking…" : (p.razorpay_plan_id ? "Re-link Razorpay" : "Create in Razorpay")}
+                </button>
                 <span
                   className={`text-xs px-2.5 py-1 rounded-full ${
                     p.is_active

@@ -1,4 +1,7 @@
 <?php
+ini_set('memory_limit', '2G');
+ini_set('post_max_size', '2G');
+ini_set('upload_max_filesize', '2G');
 
 use Illuminate\Foundation\Application;
 use Illuminate\Http\Request;

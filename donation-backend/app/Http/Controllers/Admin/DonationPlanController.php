@@ -68,26 +68,43 @@ class DonationPlanController extends Controller
             'description' => 'nullable|string',
         ]);
 
+        $api = new Api(
+            config('services.razorpay.key'),
+            config('services.razorpay.secret')
+        );
+
         $shouldRecreate = isset($data['amount']) && (int) $data['amount'] !== (int) $plan->amount;
+        $shouldAutoLink = !$plan->razorpay_plan_id;
 
-        if ($shouldRecreate) {
-            $api = new Api(
-                config('services.razorpay.key'),
-                config('services.razorpay.secret')
-            );
+        // Auto-link if missing, or recreate if amount changed
+        if ($shouldRecreate || $shouldAutoLink) {
+            try {
+                $razorpayPlan = $api->plan->create([
+                    'period' => 'monthly',
+                    'interval' => 1,
+                    'item' => [
+                        'name' => $data['name'] ?? $plan->name,
+                        'amount' => (int) ($data['amount'] ?? $plan->amount) * 100,
+                        'currency' => 'INR',
+                        'description' => $data['description'] ?? $plan->description ?? 'Monthly Donation Plan'
+                    ]
+                ]);
 
-            $razorpayPlan = $api->plan->create([
-                'period' => 'monthly',
-                'interval' => 1,
-                'item' => [
-                    'name' => $data['name'] ?? $plan->name,
-                    'amount' => (int) $data['amount'] * 100,
-                    'currency' => 'INR',
-                    'description' => $data['description'] ?? $plan->description ?? 'Monthly Donation Plan'
-                ]
-            ]);
-
-            $plan->razorpay_plan_id = $razorpayPlan['id'];
+                $plan->razorpay_plan_id = $razorpayPlan['id'];
+                
+                if ($shouldAutoLink) {
+                    \Log::info('Auto-linked plan to Razorpay during update', [
+                        'plan_id' => $plan->id,
+                        'razorpay_plan_id' => $plan->razorpay_plan_id,
+                    ]);
+                }
+            } catch (\Throwable $e) {
+                \Log::error('Create plan in Razorpay failed during update', [
+                    'plan_id' => $plan->id,
+                    'message' => $e->getMessage(),
+                ]);
+                // Continue with update even if Razorpay creation fails
+            }
         }
 
         $plan->fill([
@@ -106,5 +123,49 @@ class DonationPlanController extends Controller
         $plan->delete();
 
         return response()->json(['message' => 'Plan deleted']);
+    }
+
+    /**
+     * Create this plan in Razorpay and save the Plan ID. Use this to fix "The id provided does not exist"
+     * when the plan was seeded or created without Razorpay, or when using different API keys (test vs live).
+     */
+    public function createInRazorpay($id)
+    {
+        $plan = Plan::findOrFail($id);
+
+        try {
+            $api = new Api(
+                config('services.razorpay.key'),
+                config('services.razorpay.secret')
+            );
+
+            $razorpayPlan = $api->plan->create([
+                'period' => 'monthly',
+                'interval' => 1,
+                'item' => [
+                    'name' => $plan->name,
+                    'amount' => (int) $plan->amount * 100,
+                    'currency' => 'INR',
+                    'description' => $plan->description ?? 'Monthly Donation Plan',
+                ],
+            ]);
+
+            $plan->razorpay_plan_id = $razorpayPlan['id'];
+            $plan->save();
+
+            return response()->json([
+                'message' => 'Plan created in Razorpay and linked.',
+                'razorpay_plan_id' => $plan->razorpay_plan_id,
+            ]);
+        } catch (\Throwable $e) {
+            \Log::error('Create plan in Razorpay failed', [
+                'plan_id' => $plan->id,
+                'message' => $e->getMessage(),
+            ]);
+            return response()->json([
+                'message' => 'Failed to create plan in Razorpay',
+                'error' => $e->getMessage(),
+            ], 500);
+        }
     }
 }

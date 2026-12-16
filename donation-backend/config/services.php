@@ -35,9 +35,20 @@ return [
         ],
     ],
     'razorpay' => [
-    'key' => env('RAZORPAY_KEY'),
-    'secret' => env('RAZORPAY_SECRET'),
-],
+        'key' => env('RAZORPAY_KEY'),
+        'secret' => env('RAZORPAY_SECRET'),
+        'webhook_secret' => env('RAZORPAY_WEBHOOK_SECRET'),
+    ],
 
+    'razorpay_ilakkiya' => [
+        'key' => env('ILAKKIYA_RAZORPAY_KEY', env('RAZORPAY_KEY')),
+        'secret' => env('ILAKKIYA_RAZORPAY_SECRET', env('RAZORPAY_SECRET')),
+        'webhook_secret' => env('ILAKKIYA_RAZORPAY_WEBHOOK_SECRET', env('RAZORPAY_WEBHOOK_SECRET')),
+    ],
+
+    'razorpay_padhipagam' => [
+        'key' => env('ILAKKIYA_RAZORPAY_KEY', env('RAZORPAY_KEY')),
+        'secret' => env('ILAKKIYA_RAZORPAY_SECRET', env('RAZORPAY_SECRET')),
+    ],
 
 ];

@@ -13,4 +13,12 @@ class Plan extends Model
         'razorpay_plan_id',
         'is_active',
     ];
+
+    /**
+     * Relationship: Plan has many Subscriptions
+     */
+    public function subscriptions()
+    {
+        return $this->hasMany(\App\Models\Subscription::class, 'plan_id');
+    }
 }
